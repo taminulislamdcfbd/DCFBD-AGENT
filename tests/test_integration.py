@@ -140,6 +140,30 @@ class NexusIntegrationTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("Integrity check failed", msg)
 
+    def test_model_migration_and_error_fix_commands(self) -> None:
+        from core.api import format_api_error_with_fix
+
+        legacy_cfg = self.tmp_path / "legacy_cfg"
+        legacy_cfg.mkdir(parents=True, exist_ok=True)
+        (legacy_cfg / "config.json").write_text(
+            json.dumps({"model": "qwen/qwen4-35b-a3-uncensored"}),
+            encoding="utf-8",
+        )
+        migrated = ConfigManager(data_dir=legacy_cfg)
+        self.assertEqual(migrated.config.model, "qwen/qwen4-35b-a3b-uncensored")
+
+        body_404 = json.dumps({
+            "error": {
+                "message": "Model 'bad/model' is not available. Did you mean qwen/qwen4-35b-a3b-uncensored, inferway/qwen3.8-27b-uncensored?"
+            }
+        })
+        msg_404 = format_api_error_with_fix(404, body_404, "bad/model")
+        self.assertIn("/model qwen/qwen4-35b-a3b-uncensored", msg_404)
+        self.assertIn("/api test", msg_404)
+
+        msg_401 = format_api_error_with_fix(401, '{"error":{"message":"Unauthorized"}}', DEFAULT_MODEL)
+        self.assertIn("/key set", msg_401)
+
 
 if __name__ == "__main__":
     unittest.main()

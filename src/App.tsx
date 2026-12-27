@@ -40,7 +40,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('terminal');
   const [theme, setTheme] = useState<NexusTheme>(() => readStorage('nexus_theme', 'cyber'));
   const [apiKey, setApiKey] = useState<string>(() => readStorage('nexus_inferway_key', ''));
-  const [model, setModel] = useState<string>(() => readStorage('nexus_model', DEFAULT_MODEL));
+  const [model, setModel] = useState<string>(() => {
+    const saved = readStorage<string>('nexus_model', DEFAULT_MODEL);
+    return saved === 'qwen/qwen4-35b-a3-uncensored' ? DEFAULT_MODEL : saved;
+  });
   const [maxTokens, setMaxTokens] = useState<number>(() => readStorage('nexus_max_tokens', DEFAULT_MAX_TOKENS));
   const [streamEnabled, setStreamEnabled] = useState<boolean>(() => readStorage('nexus_stream', true));
   const [disabledTools, setDisabledTools] = useState<string[]>(() => readStorage('nexus_disabled_tools', []));

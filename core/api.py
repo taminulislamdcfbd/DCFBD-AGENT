@@ -1,8 +1,9 @@
-"""Inferway AI streaming API client for NEXUS AI."""
+"""Inferway AI streaming API client with actionable error recovery for NEXUS AI."""
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any, Generator
 
@@ -19,6 +20,67 @@ class ApiResponseEvent:
     kind: str  # 'delta', 'tool', 'done', 'error'
     text: str = ""
     raw: dict[str, Any] | None = None
+
+
+def extract_suggested_models(error_text: str) -> list[str]:
+    """Extract model IDs suggested in Inferway 'Did you mean ...?' errors."""
+    match = re.search(r"Did you mean\s+([^\?]+)\?", error_text, flags=re.IGNORECASE)
+    if not match:
+        return []
+    raw_list = match.group(1)
+    candidates = re.findall(r"[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+", raw_list)
+    seen: list[str] = []
+    for c in candidates:
+        if c not in seen:
+            seen.append(c)
+    return seen
+
+
+def format_api_error_with_fix(status_code: int, body: str, current_model: str) -> str:
+    """Return a clear error message paired with exact commands to resolve it."""
+    snippet = body.strip()
+    message = snippet[:320]
+    try:
+        parsed = json.loads(snippet)
+        if isinstance(parsed, dict):
+            err = parsed.get("error")
+            if isinstance(err, dict) and err.get("message"):
+                message = str(err["message"])
+            elif isinstance(parsed.get("message"), str):
+                message = str(parsed["message"])
+    except json.JSONDecodeError:
+        pass
+
+    lines = [f"API HTTP {status_code}: {message}"]
+    suggestions = extract_suggested_models(message)
+
+    if status_code == 404 or "not available" in message.lower() or "model" in message.lower():
+        lines.append("\nFix commands:")
+        if suggestions:
+            for model_id in suggestions[:3]:
+                lines.append(f"  /model {model_id}")
+        else:
+            lines.append("  /model qwen/qwen4-35b-a3b-uncensored")
+            lines.append("  /model inferway/qwen3.8-27b-uncensored")
+        lines.append("  /models")
+        lines.append("  /api test")
+    elif status_code in (401, 403):
+        lines.append("\nFix commands:")
+        lines.append("  /key set <YOUR_VALID_INFERWAY_API_KEY>")
+        lines.append("  /api test")
+    elif status_code == 429:
+        lines.append("\nFix commands (rate limit reached — wait a moment then try):")
+        lines.append("  /settings max_tokens 1024")
+        lines.append("  /model inferway/qwen3.8-27b-uncensored")
+    elif status_code >= 500:
+        lines.append("\nFix commands (server issue — retry shortly):")
+        lines.append("  /api test")
+        lines.append("  /diagnostics")
+    else:
+        lines.append(f"\nCurrent model: {current_model}")
+        lines.append("Fix commands:\n  /api test\n  /diagnostics")
+
+    return "\n".join(lines)
 
 
 class InferwayClient:
@@ -49,10 +111,18 @@ class InferwayClient:
 
     def test_connection(self) -> tuple[bool, str]:
         if requests is None:
-            return False, "Missing dependency 'requests'. Run: pip install -r requirements.txt"
+            return False, (
+                "Missing dependency 'requests'.\n"
+                "Fix command:\n"
+                "  pip install -r requirements.txt"
+            )
         api_key = self.config_manager.get_api_key()
         if not api_key:
-            return False, "No API key configured. Run /key set <YOUR_KEY> first."
+            return False, (
+                "No API key configured.\n"
+                "Fix command:\n"
+                "  /key set <YOUR_INFERWAY_API_KEY>"
+            )
 
         payload = self.build_payload(
             messages=[{"role": "user", "content": "Reply with OK only."}],
@@ -68,49 +138,67 @@ class InferwayClient:
             )
             if 200 <= resp.status_code < 300:
                 return True, f"Connected ({resp.status_code}) to {self.config_manager.config.model}"
-            detail = resp.text.strip()[:220]
-            return False, f"HTTP {resp.status_code}: {detail}"
+            return False, format_api_error_with_fix(resp.status_code, resp.text, self.config_manager.config.model)
         except requests.Timeout:
-            return False, "Connection timed out after 20s."
+            return False, (
+                "Connection timed out after 20s.\n"
+                "Fix commands:\n  /diagnostics\n  /api test"
+            )
         except requests.RequestException as exc:
-            return False, f"Network error: {exc}"
+            return False, (
+                f"Network error: {exc}\n"
+                "Fix commands:\n  /diagnostics\n  /api test"
+            )
 
     def stream_chat(self, messages: list[dict[str, str]]) -> Generator[ApiResponseEvent, None, None]:
         if requests is None:
             yield ApiResponseEvent(
                 kind="error",
-                text="Missing dependency 'requests'. Install with `pip install -r requirements.txt`.",
+                text=(
+                    "Missing dependency 'requests'.\n"
+                    "Fix command:\n  pip install -r requirements.txt"
+                ),
             )
             return
         api_key = self.config_manager.get_api_key()
         if not api_key:
             yield ApiResponseEvent(
                 kind="error",
-                text="Inferway API key is not configured. Run `/key set <YOUR_INFERWAY_API_KEY>` to enable AI responses.",
+                text=(
+                    "Inferway API key is not configured.\n"
+                    "Fix commands:\n  /key set <YOUR_INFERWAY_API_KEY>\n  /api test"
+                ),
             )
             return
 
-        payload = self.build_payload(messages=messages, stream=True)
+        payload = self.build_payload(messages=messages, stream=self.config_manager.config.stream)
         try:
             with requests.post(
                 self.config_manager.config.api_url,
                 headers=self._headers(),
                 json=payload,
-                stream=True,
+                stream=payload["stream"],
                 timeout=self.timeout,
             ) as resp:
                 if resp.status_code >= 400:
                     yield ApiResponseEvent(
                         kind="error",
-                        text=f"API HTTP {resp.status_code}: {resp.text.strip()[:300]}",
+                        text=format_api_error_with_fix(
+                            resp.status_code,
+                            resp.text,
+                            self.config_manager.config.model,
+                        ),
                     )
                     return
 
                 content_type = resp.headers.get("Content-Type", "")
-                if "text/event-stream" not in content_type:
-                    # Handle non-streaming JSON fallback seamlessly
-                    data = resp.json()
-                    text = self._extract_text(data)
+                if not payload["stream"] or "text/event-stream" not in content_type:
+                    try:
+                        data = resp.json()
+                        text = self._extract_text(data)
+                    except ValueError:
+                        text = resp.text.strip()
+                        data = None
                     if text:
                         yield ApiResponseEvent(kind="delta", text=text, raw=data)
                     yield ApiResponseEvent(kind="done")
@@ -120,11 +208,7 @@ class InferwayClient:
                     if not raw_line:
                         continue
                     line = raw_line.strip()
-                    if line.startswith("data:"):
-                        data_str = line[5:].strip()
-                    else:
-                        data_str = line
-
+                    data_str = line[5:].strip() if line.startswith("data:") else line
                     if data_str == "[DONE]":
                         break
 
@@ -144,13 +228,24 @@ class InferwayClient:
 
                 yield ApiResponseEvent(kind="done")
         except requests.Timeout:
-            yield ApiResponseEvent(kind="error", text="Request timed out while waiting for Inferway AI.")
+            yield ApiResponseEvent(
+                kind="error",
+                text=(
+                    "Request timed out while waiting for Inferway AI.\n"
+                    "Fix commands:\n  /settings max_tokens 1024\n  /diagnostics"
+                ),
+            )
         except requests.RequestException as exc:
-            yield ApiResponseEvent(kind="error", text=f"Connection error: {exc}")
+            yield ApiResponseEvent(
+                kind="error",
+                text=(
+                    f"Connection error: {exc}\n"
+                    "Fix commands:\n  /diagnostics\n  /api test"
+                ),
+            )
 
     @staticmethod
     def _extract_text(payload: dict[str, Any]) -> str:
-        # OpenAI / Inferway SSE delta formats
         choices = payload.get("choices")
         if isinstance(choices, list) and choices:
             first = choices[0]

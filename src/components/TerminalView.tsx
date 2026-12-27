@@ -61,6 +61,26 @@ interface TerminalViewProps {
   onRecordToolRun: (toolName: string, argsPreview: string, status: 'ok' | 'error', durationMs: number) => void;
 }
 
+function formatWebApiError(status: number, rawMessage: string): string {
+  const msg = String(rawMessage || 'Request failed');
+  const didYouMean = msg.match(/Did you mean\s+([^?]+)\?/i);
+  const suggested = didYouMean ? didYouMean[1].match(/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+/g) || [] : [];
+
+  if (status === 404 || /not available/i.test(msg)) {
+    const cmds = suggested.length
+      ? suggested.slice(0, 3).map((m) => `  /model ${m}`)
+      : ['  /model qwen/qwen4-35b-a3b-uncensored', '  /model inferway/qwen3.8-27b-uncensored'];
+    return `${msg}\n\nFix commands:\n${cmds.join('\n')}\n  /api test`;
+  }
+  if (status === 401 || status === 403) {
+    return `${msg}\n\nFix commands:\n  /key set <YOUR_VALID_INFERWAY_API_KEY>\n  /api test`;
+  }
+  if (status === 429) {
+    return `${msg}\n\nFix commands:\n  /settings max_tokens 1024\n  /model inferway/qwen3.8-27b-uncensored`;
+  }
+  return `${msg}\n\nFix commands:\n  /api test\n  /diagnostics`;
+}
+
 function nowTime() {
   return new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
@@ -171,9 +191,10 @@ export function TerminalView({
         setConnectionNote(data.message || `Connected to ${model}`);
         pushEntry({ kind: 'info', title: 'Inferway API', content: data.message || `Connected to ${model}` });
       } else {
+        const formattedErr = formatWebApiError(resp.status, data.error || 'Connection failed');
         setConnectionStatus('error');
         setConnectionNote(data.error || 'Connection failed');
-        pushEntry({ kind: 'error', title: 'Inferway API', content: data.error || 'Connection failed.' });
+        pushEntry({ kind: 'error', title: 'Inferway API', content: formattedErr });
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Network error';
@@ -577,7 +598,7 @@ export function TerminalView({
 
       if (!resp.ok) {
         const errData = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
-        throw new Error(errData.error || `HTTP ${resp.status}`);
+        throw new Error(formatWebApiError(resp.status, errData.error || `HTTP ${resp.status}`));
       }
 
       const contentType = resp.headers.get('content-type') || '';

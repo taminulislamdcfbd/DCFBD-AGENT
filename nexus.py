@@ -51,17 +51,36 @@ def main(argv: list[str] | None = None) -> int:
         try:
             parsed_args = json.loads(args.args)
         except json.JSONDecodeError as exc:
-            print(json.dumps({"ok": False, "error": f"Invalid JSON for --args: {exc}"}))
+            print(json.dumps({
+                "ok": False,
+                "error": f"Invalid JSON for --args: {exc}",
+                "fix": "Example: python3 nexus.py --tool hash_generator --args '{\"text\":\"nexus\"}'",
+            }))
             return 2
         result = tm.execute(args.tool, parsed_args)
         print(json.dumps(result, indent=2, ensure_ascii=False))
         db.close()
         return 0 if result.get("ok", False) else 1
 
-    from terminal.interface import NexusTerminal
+    try:
+        from terminal.interface import NexusTerminal
+    except ModuleNotFoundError as exc:
+        print(f"Missing Python package: {exc.name}")
+        print("Fix command:")
+        print("  pip install -r requirements.txt")
+        return 1
 
-    app = NexusTerminal(project_dir=Path(args.project).resolve(), skip_animation=args.no_anim)
-    app.run()
+    try:
+        app = NexusTerminal(project_dir=Path(args.project).resolve(), skip_animation=args.no_anim)
+        app.run()
+    except KeyboardInterrupt:
+        print("\nExited cleanly. Memory saved.")
+    except Exception as exc:
+        print(f"NEXUS AI encountered an error: {exc}")
+        print("Fix commands:")
+        print("  pip install -r requirements.txt")
+        print("  python3 -m unittest discover -s tests -v")
+        return 1
     return 0
 
 

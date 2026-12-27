@@ -54,7 +54,7 @@ export interface RepoFileMeta {
 }
 
 export const INFERWAY_API_URL = 'https://api.inferway.ai/v1/agent/chat';
-export const DEFAULT_MODEL = 'qwen/qwen4-35b-a3-uncensored';
+export const DEFAULT_MODEL = 'qwen/qwen4-35b-a3b-uncensored';
 export const DEFAULT_MAX_TOKENS = 2133;
 export const DEFAULT_REMOTE_TOOLS = [
   'time',
@@ -69,7 +69,8 @@ export const DEFAULT_REMOTE_TOOLS = [
 ];
 
 export const AVAILABLE_MODELS = [
-  'qwen/qwen4-35b-a3-uncensored',
+  'qwen/qwen4-35b-a3b-uncensored',
+  'inferway/qwen3.8-27b-uncensored',
   'qwen/qwen3-coder-30b-a3b-instruct',
   'deepseek/deepseek-r1-0528',
   'meta-llama/llama-3.3-70b-instruct',
@@ -143,5 +144,5 @@ export const TOOL_CATALOG: ToolCatalogItem[] = [
   { id: 'log_analyzer', name: 'Log Analyzer', category: 'Analysis', mode: 'local', description: 'Summarize severity counts, HTTP error codes, top source IPs, and auth alerts.', placeholder: '2026-12-27 ERROR Failed password for admin from 203.0.113.5\n2026-12-27 WARN 401 unauthorized /api/login from 203.0.113.5\n2026-12-27 INFO 200 /health' },
   { id: 'network_diagnostics', name: 'Network Diagnostics', category: 'Network', mode: 'server', description: 'Measure DNS resolution and TCP handshake latency to an authorized host.', placeholder: '1.1.1.1', secondaryLabel: 'Port', secondaryPlaceholder: '443' },
   { id: 'system_info', name: 'System Information', category: 'System', mode: 'server', description: 'Display runtime OS, architecture, Node version, CPU count, and toolkit status.', placeholder: 'No input required' },
-  { id: 'json_analyzer', name: 'JSON Analyzer', category: 'Analysis', mode: 'local', description: 'Validate JSON syntax, compute nesting depth, and list top-level keys.', placeholder: '{"model":"qwen/qwen4-35b-a3-uncensored","stream":true,"tools":["hash","jwt_decode"]}' },
+  { id: 'json_analyzer', name: 'JSON Analyzer', category: 'Analysis', mode: 'local', description: 'Validate JSON syntax, compute nesting depth, and list top-level keys.', placeholder: '{"model":"qwen/qwen4-35b-a3b-uncensored","stream":true,"tools":["hash","jwt_decode"]}' },
 ];

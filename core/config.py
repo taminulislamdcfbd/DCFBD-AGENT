@@ -16,7 +16,10 @@ from typing import Any
 from database.db import default_data_dir
 
 DEFAULT_API_URL = "https://api.inferway.ai/v1/agent/chat"
-DEFAULT_MODEL = "qwen/qwen4-35b-a3-uncensored"
+DEFAULT_MODEL = "qwen/qwen4-35b-a3b-uncensored"
+LEGACY_MODEL_ALIASES = {
+    "qwen/qwen4-35b-a3-uncensored": DEFAULT_MODEL,
+}
 DEFAULT_MAX_TOKENS = 2133
 DEFAULT_REMOTE_TOOLS = [
     "time",
@@ -31,7 +34,8 @@ DEFAULT_REMOTE_TOOLS = [
 ]
 
 AVAILABLE_MODELS = [
-    "qwen/qwen4-35b-a3-uncensored",
+    "qwen/qwen4-35b-a3b-uncensored",
+    "inferway/qwen3.8-27b-uncensored",
     "qwen/qwen3-coder-30b-a3b-instruct",
     "deepseek/deepseek-r1-0528",
     "meta-llama/llama-3.3-70b-instruct",
@@ -78,6 +82,11 @@ class ConfigManager:
             raw = json.loads(self.config_path.read_text(encoding="utf-8"))
             known = NexusConfig().__dict__.keys()
             filtered = {k: v for k, v in raw.items() if k in known}
+            if filtered.get("model") in LEGACY_MODEL_ALIASES:
+                filtered["model"] = LEGACY_MODEL_ALIASES[filtered["model"]]
+                migrated = NexusConfig(**filtered)
+                self.save(migrated)
+                return migrated
             return NexusConfig(**filtered)
         except (OSError, json.JSONDecodeError, TypeError):
             return NexusConfig()

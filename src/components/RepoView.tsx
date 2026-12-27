@@ -76,8 +76,7 @@ export function RepoView() {
         <div className="rounded-xl border p-4 space-y-2" style={{ backgroundColor: 'var(--nx-panel)', borderColor: 'var(--nx-border)' }}>
           <h2 className="text-sm font-semibold text-slate-100">Linux (Ubuntu · Debian · Kali · Arch)</h2>
           <pre className="rounded-md bg-[#060a12] border p-3 text-xs font-mono text-slate-200 overflow-x-auto" style={{ borderColor: 'var(--nx-border)' }}>
-{`unzip NEXUS-AI.zip && cd NEXUS-AI
-chmod +x scripts/install.sh
+{`chmod +x scripts/install.sh
 ./scripts/install.sh
 nexus`}
           </pre>
@@ -85,8 +84,7 @@ nexus`}
         <div className="rounded-xl border p-4 space-y-2" style={{ backgroundColor: 'var(--nx-panel)', borderColor: 'var(--nx-border)' }}>
           <h2 className="text-sm font-semibold text-slate-100">Termux (Android)</h2>
           <pre className="rounded-md bg-[#060a12] border p-3 text-xs font-mono text-slate-200 overflow-x-auto" style={{ borderColor: 'var(--nx-border)' }}>
-{`pkg update && pkg install python git unzip
-unzip NEXUS-AI.zip && cd NEXUS-AI
+{`pkg update && pkg install -y python git
 chmod +x scripts/termux_install.sh
 ./scripts/termux_install.sh && nexus`}
           </pre>
@@ -100,9 +98,9 @@ chmod +x scripts/termux_install.sh
       >
         <span className="flex items-center gap-1.5 text-emerald-400 font-medium">
           <CheckCircle2 className="w-4 h-4" />
-          7 / 7 Python integration tests passed
+          8 / 8 Python integration tests passed
         </span>
-        <span className="text-slate-400">Tested: SQLite memory, secret redaction, API key store, executor guardrails, AST workspace & diff, plugin SHA-256 check, offline defensive tools.</span>
+        <span className="text-slate-400">Tested: SQLite memory, secret redaction, model auto-migration, API error fix commands, executor guardrails, AST workspace & diff, plugin SHA-256 check, offline defensive tools.</span>
         <span className="text-amber-300">Not live-tested in container: external Inferway API call (requires user key).</span>
       </div>
 
@@ -161,7 +159,7 @@ chmod +x scripts/termux_install.sh
               className="flex items-center justify-between px-4 py-2.5 border-b text-xs font-mono"
               style={{ backgroundColor: 'var(--nx-panel)', borderColor: 'var(--nx-border)' }}
             >
-              <span className="text-slate-200 truncate">NEXUS-AI/{selectedPath}</span>
+              <span className="text-slate-200 truncate">{selectedPath}</span>
               <button
                 onClick={copyContent}
                 className="flex items-center gap-1.5 text-slate-400 hover:text-slate-100 whitespace-nowrap shrink-0"

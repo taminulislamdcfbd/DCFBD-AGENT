@@ -11,10 +11,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const REPO_ROOT = path.resolve(__dirname, 'NEXUS-AI');
+const REPO_ROOT = __dirname;
+const ALLOWED_REPO_ROOT_FILES = new Set(['nexus.py', 'requirements.txt', 'pyproject.toml', 'LICENSE', 'README.md', '.env.example', '.gitignore']);
+const ALLOWED_REPO_DIRS = new Set(['core', 'terminal', 'tools', 'database', 'scripts', 'docs', 'tests']);
 const ZIP_PATH = path.resolve(__dirname, 'public', 'downloads', 'NEXUS-AI.zip');
 const INFERWAY_API_URL = 'https://api.inferway.ai/v1/agent/chat';
-const DEFAULT_MODEL = 'qwen/qwen4-35b-a3-uncensored';
+const DEFAULT_MODEL = 'qwen/qwen4-35b-a3b-uncensored';
 const DEFAULT_REMOTE_TOOLS = [
   'time',
   'calculator',
@@ -101,19 +103,37 @@ async function resolvePublicAddresses(host: string): Promise<{ ipv4: string[]; i
   return { ipv4, ipv6 };
 }
 
-function collectRepoFiles(dir: string, base: string, acc: Array<{ path: string; size: number; category: string }> = []) {
-  if (!fs.existsSync(dir)) return acc;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (entry.name === '__pycache__' || entry.name.endsWith('.pyc') || entry.name.endsWith('.db')) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      collectRepoFiles(full, base, acc);
-    } else {
-      const rel = path.relative(base, full).split(path.sep).join('/');
-      const stat = fs.statSync(full);
-      const top = rel.includes('/') ? rel.split('/')[0] : 'root';
-      acc.push({ path: rel, size: stat.size, category: top });
+function isAllowedRepoRelPath(rel: string): boolean {
+  const clean = rel.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!clean || clean.includes('..')) return false;
+  const parts = clean.split('/');
+  if (parts.length === 1) return ALLOWED_REPO_ROOT_FILES.has(parts[0]);
+  return ALLOWED_REPO_DIRS.has(parts[0]) && !clean.includes('__pycache__') && !clean.endsWith('.pyc') && !clean.endsWith('.db');
+}
+
+function collectRepoFiles(base: string) {
+  const acc: Array<{ path: string; size: number; category: string }> = [];
+  for (const rootFile of Array.from(ALLOWED_REPO_ROOT_FILES).sort()) {
+    const full = path.join(base, rootFile);
+    if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+      acc.push({ path: rootFile, size: fs.statSync(full).size, category: 'root' });
     }
+  }
+  const walk = (dir: string, top: string) => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name === '__pycache__' || entry.name.endsWith('.pyc') || entry.name.endsWith('.db')) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, top);
+      } else {
+        const rel = path.relative(base, full).split(path.sep).join('/');
+        acc.push({ path: rel, size: fs.statSync(full).size, category: top });
+      }
+    }
+  };
+  for (const dirName of Array.from(ALLOWED_REPO_DIRS).sort()) {
+    walk(path.join(base, dirName), dirName);
   }
   return acc;
 }
@@ -163,9 +183,9 @@ async function startServer() {
     });
   });
 
-  // Repository explorer (strictly confined to NEXUS-AI directory)
+  // Repository explorer (strictly allowlisted Python CLI files in root)
   app.get('/api/repo/files', (_req, res) => {
-    const files = collectRepoFiles(REPO_ROOT, REPO_ROOT);
+    const files = collectRepoFiles(REPO_ROOT);
     const zipExists = fs.existsSync(ZIP_PATH);
     const zipSize = zipExists ? fs.statSync(ZIP_PATH).size : 0;
     res.json({ ok: true, count: files.length, zip_available: zipExists, zip_size_bytes: zipSize, files });
@@ -173,8 +193,8 @@ async function startServer() {
 
   app.get('/api/repo/file', (req, res) => {
     const rel = String(req.query.path || '').trim();
-    if (!rel) {
-      res.status(400).json({ ok: false, error: 'Missing path parameter.' });
+    if (!rel || !isAllowedRepoRelPath(rel)) {
+      res.status(404).json({ ok: false, error: 'File not found in repository.' });
       return;
     }
     const resolved = path.resolve(REPO_ROOT, rel);
