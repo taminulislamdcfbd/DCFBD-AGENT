@@ -1,0 +1,40 @@
+# Secrets & environment variables
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+config.json
+secrets.json
+
+# Local NEXUS AI state & databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+.nexus/
+nexus_data/
+sessions/
+exports/
+logs/
+
+# Python cache & build outputs
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

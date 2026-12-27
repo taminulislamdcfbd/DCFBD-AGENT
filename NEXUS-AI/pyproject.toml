@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nexus-ai-agent"
+version = "1.0.0"
+description = "Open-source, registration-free Terminal Intelligence Agent for defensive cybersecurity."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [{name = "NEXUS AI Contributors"}]
+dependencies = [
+    "rich>=13.7.0",
+    "requests>=2.31.0",
+    "prompt_toolkit>=3.0.43",
+    "python-dotenv>=1.0.1",
+    "cryptography>=42.0.0",
+]
+
+[project.scripts]
+nexus = "nexus:main"
+
+[tool.setuptools]
+py-modules = ["nexus"]
+packages = ["core", "terminal", "tools", "database"]
