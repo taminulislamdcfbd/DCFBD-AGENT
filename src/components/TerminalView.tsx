@@ -508,11 +508,11 @@ export function TerminalView({
         return;
       case '/theme': {
         const next = arg1.toLowerCase() as NexusTheme;
-        if (['cyber', 'matrix', 'amber', 'violet'].includes(next)) {
+        if (['obsidian', 'cyber', 'matrix', 'amber', 'violet'].includes(next)) {
           onThemeChange(next);
           pushEntry({ kind: 'info', title: 'Theme Changed', content: `Switched terminal palette to "${next}".` });
         } else {
-          pushEntry({ kind: 'info', title: 'Themes', content: `Active: ${theme}. Options: cyber, matrix, amber, violet.` });
+          pushEntry({ kind: 'info', title: 'Themes', content: `Active: ${theme}. Options: obsidian, cyber, matrix, amber, violet.` });
         }
         return;
       }
@@ -1073,14 +1073,14 @@ export function TerminalView({
           </div>
           <div className="space-y-1.5">
             <span className="text-[11px] text-slate-400">Theme</span>
-            <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#060a12] border" style={{ borderColor: 'var(--nx-border)' }}>
-              {(['cyber', 'matrix', 'amber', 'violet'] as NexusTheme[]).map((t) => (
+            <div className="grid grid-cols-5 gap-1 p-1 rounded-lg bg-[#060608] border" style={{ borderColor: 'var(--nx-border)' }}>
+              {(['obsidian', 'cyber', 'matrix', 'amber', 'violet'] as NexusTheme[]).map((t) => (
                 <button
                   key={t}
                   type="button"
                   onClick={() => onThemeChange(t)}
-                  className={`py-1 rounded text-[11px] capitalize font-medium transition-colors ${
-                    theme === t ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
+                  className={`py-1 rounded text-[10px] capitalize font-medium transition-colors truncate ${
+                    theme === t ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   {t}

@@ -15,7 +15,6 @@ dependencies = [
     "requests>=2.31.0",
     "prompt_toolkit>=3.0.43",
     "python-dotenv>=1.0.1",
-    "cryptography>=42.0.0",
 ]
 
 [project.scripts]

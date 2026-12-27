@@ -1,6 +1,9 @@
-export type NexusTheme = 'cyber' | 'matrix' | 'amber' | 'violet';
+export type NexusTheme = 'obsidian' | 'cyber' | 'matrix' | 'amber' | 'violet';
 
-export type ActiveTab = 'terminal' | 'toolkit' | 'memory' | 'repository';
+export type ActiveTab = 'chat' | 'terminal' | 'toolkit' | 'logs' | 'apk';
+
+export const APP_ICON_URL = '/pwa-192x192.png';
+export const APP_ICON_LARGE_URL = '/pwa-512x512.png';
 
 export interface CommandDef {
   name: string;
@@ -21,6 +24,27 @@ export interface ChatMessage {
   content: string;
 }
 
+export interface ToolTraceStep {
+  id: string;
+  toolName: string;
+  mode: 'local' | 'server' | 'ai';
+  argsPreview: string;
+  status: 'ok' | 'error';
+  durationMs: number;
+  outputJson: string;
+  timestamp: string;
+}
+
+export interface RichChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  traces?: ToolTraceStep[];
+  isError?: boolean;
+  modelLabel?: string;
+}
+
 export interface SavedSession {
   id: string;
   title: string;
@@ -28,6 +52,7 @@ export interface SavedSession {
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];
+  richMessages?: RichChatMessage[];
 }
 
 export interface MemoryEntry {
@@ -40,10 +65,12 @@ export interface MemoryEntry {
 
 export interface ToolRunRecord {
   id: string;
+  source: 'chat' | 'terminal' | 'toolkit';
   toolName: string;
   argsPreview: string;
   status: 'ok' | 'error';
   durationMs: number;
+  outputPreview?: string;
   timestamp: string;
 }
 
@@ -111,7 +138,7 @@ export const SLASH_COMMANDS: CommandDef[] = [
   { name: '/update', usage: '/update', description: 'Verify built-in defensive tool registry integrity' },
   { name: '/config', usage: '/config', description: 'Show current runtime configuration JSON' },
   { name: '/settings', usage: '/settings max_tokens <n>', description: 'Update max tokens or streaming toggle' },
-  { name: '/theme', usage: '/theme cyber|matrix|amber|violet', description: 'Switch terminal color theme' },
+  { name: '/theme', usage: '/theme obsidian|cyber|matrix|amber|violet', description: 'Switch app & terminal color theme' },
   { name: '/permissions', usage: '/permissions', description: 'View active human-in-the-loop safety guardrails' },
   { name: '/diagnostics', usage: '/diagnostics', description: 'Run live system and network diagnostics' },
 ];
