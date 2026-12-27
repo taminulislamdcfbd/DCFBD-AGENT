@@ -24,61 +24,60 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Install ImageMagick for Android icons
-        run: sudo apt-get update -y && sudo apt-get install -y imagemagick
-
       - name: Install web dependencies
         run: npm install --legacy-peer-deps
 
       - name: Build web app (dist/)
         run: npm run build
 
-      - name: Configure Capacitor Android & apply custom app icon
+      - name: Install Capacitor CLI & Android
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+
+      - name: Initialize & sync Capacitor Android
         run: |
-          npm install --no-save @capacitor/core@latest @capacitor/cli@latest @capacitor/android@latest
-          if [ ! -d android ]; then
-            npx cap add android
-          fi
-          npx cap sync android
+          rm -rf android
+          npx --no-install cap add android
+          npx --no-install cap sync android
+
+      - name: Apply pre-generated custom app icons
+        run: |
           python3 - <<'PY'
-          import shutil, subprocess
+          import shutil
           from pathlib import Path
 
-          src = Path("resources/icon.png")
-          res = Path("android/app/src/main/res")
-          sizes = {
-              "mipmap-mdpi": 48,
-              "mipmap-hdpi": 72,
-              "mipmap-xhdpi": 96,
-              "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192,
-          }
-          if src.exists():
-              for folder, px in sizes.items():
-                  out_dir = res / folder
-                  out_dir.mkdir(parents=True, exist_ok=True)
-                  for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
-                      dest = out_dir / name
-                      pad = int(px * 0.84) if "foreground" in name else px
-                      subprocess.run(
-                          ["convert", str(src), "-resize", f"{pad}x{pad}", "-background", "#000000", "-gravity", "center", "-extent", f"{px}x{px}", str(dest)],
-                          check=True,
-                      )
-          # Remove adaptive icon XMLs so our PNG launchers render cleanly on every Android version
-          anydpi = res / "mipmap-anydpi-v26"
+          src_root = Path("resources/android")
+          res_root = Path("android/app/src/main/res")
+          if not src_root.is_dir():
+              raise SystemExit(f"Missing pre-generated Android icons directory: {src_root}")
+
+          copied = 0
+          for src_file in sorted(src_root.glob("mipmap-*/*.png")):
+              dest_dir = res_root / src_file.parent.name
+              dest_dir.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(src_file, dest_dir / src_file.name)
+              copied += 1
+
+          if copied == 0:
+              raise SystemExit("No mipmap PNG icons found under resources/android/")
+
+          # Remove adaptive icon XMLs so custom PNG launcher icons render consistently across Android versions
+          anydpi = res_root / "mipmap-anydpi-v26"
           if anydpi.exists():
               shutil.rmtree(anydpi)
+
+          print(f"Copied {copied} Android launcher icon PNGs into {res_root}")
           PY
 
       - name: Build debug APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload NEXUS-AI.apk artifact
         uses: actions/upload-artifact@v4
         with:
           name: NEXUS-AI-Android-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
           retention-days: 30

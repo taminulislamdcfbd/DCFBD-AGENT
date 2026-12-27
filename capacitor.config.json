@@ -2,7 +2,6 @@
   "appId": "com.nexusai.cyberagent",
   "appName": "NEXUS AI",
   "webDir": "dist",
-  "bundledWebRuntime": false,
   "backgroundColor": "#060608",
   "android": {
     "backgroundColor": "#060608",
