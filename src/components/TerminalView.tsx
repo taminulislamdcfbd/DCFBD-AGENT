@@ -36,6 +36,11 @@ import {
   runRegexTester,
   runUrlAnalyzer,
 } from '../utils/localTools';
+import {
+  fetchServerJson,
+  streamInferwayChat,
+  testInferwayConnection,
+} from '../utils/toolDispatcher';
 
 interface TerminalViewProps {
   theme: NexusTheme;
@@ -177,21 +182,13 @@ export function TerminalView({
     setConnectionStatus('testing');
     setConnectionNote('Testing connection...');
     try {
-      const resp = await fetch('/api/inferway/test', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Inferway-Api-Key': keyToUse,
-        },
-        body: JSON.stringify({ model }),
-      });
-      const data = await resp.json();
+      const data = await testInferwayConnection(keyToUse, model);
       if (data.ok) {
         setConnectionStatus('ok');
         setConnectionNote(data.message || `Connected to ${model}`);
         pushEntry({ kind: 'info', title: 'Inferway API', content: data.message || `Connected to ${model}` });
       } else {
-        const formattedErr = formatWebApiError(resp.status, data.error || 'Connection failed');
+        const formattedErr = formatWebApiError(data.status, data.error || 'Connection failed');
         setConnectionStatus('error');
         setConnectionNote(data.error || 'Connection failed');
         pushEntry({ kind: 'error', title: 'Inferway API', content: formattedErr });
@@ -250,17 +247,19 @@ export function TerminalView({
             port_checker: '/api/tools/port-check',
             network_diagnostics: '/api/tools/net-diag',
           };
-          const resp = await fetch(endpointMap[toolName], {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(args),
-          });
-          result = await resp.json();
+          result = await fetchServerJson(
+            endpointMap[toolName],
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(args),
+            },
+            toolName
+          );
           break;
         }
         case 'system_info': {
-          const resp = await fetch('/api/system/info');
-          result = await resp.json();
+          result = await fetchServerJson('/api/system/info', undefined, 'system_info');
           break;
         }
         default:
@@ -535,14 +534,22 @@ export function TerminalView({
         return;
       case '/diagnostics': {
         const [sysRes, netRes] = await Promise.all([
-          fetch('/api/system/info').then((r) => r.json()).catch(() => ({ ok: false })),
-          fetch('/api/tools/net-diag', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ host: '1.1.1.1', port: 443 }),
-          })
-            .then((r) => r.json())
-            .catch(() => ({ ok: false })),
+          fetchServerJson('/api/system/info', undefined, 'system_info').catch((e) => ({
+            ok: false,
+            error: e instanceof Error ? e.message : 'Unavailable',
+          })),
+          fetchServerJson(
+            '/api/tools/net-diag',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ host: '1.1.1.1', port: 443 }),
+            },
+            'network_diagnostics'
+          ).catch((e) => ({
+            ok: false,
+            error: e instanceof Error ? e.message : 'Unavailable',
+          })),
         ]);
         pushEntry({ kind: 'json', title: 'System & Network Diagnostics', content: JSON.stringify({ system: sysRes, network: netRes }, null, 2) });
         return;
@@ -581,72 +588,16 @@ export function TerminalView({
 
     let fullReply = '';
     try {
-      const resp = await fetch('/api/inferway/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Inferway-Api-Key': apiKey.trim(),
+      fullReply = await streamInferwayChat({
+        apiKey,
+        model,
+        messages: payloadMessages,
+        maxTokens,
+        stream: streamEnabled,
+        onDelta: (textSoFar) => {
+          setEntries((prev) => prev.map((e) => (e.id === streamId ? { ...e, content: textSoFar } : e)));
         },
-        body: JSON.stringify({
-          model,
-          messages: payloadMessages,
-          max_tokens: maxTokens,
-          stream: streamEnabled,
-          tools: DEFAULT_REMOTE_TOOLS,
-        }),
       });
-
-      if (!resp.ok) {
-        const errData = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
-        throw new Error(formatWebApiError(resp.status, errData.error || `HTTP ${resp.status}`));
-      }
-
-      const contentType = resp.headers.get('content-type') || '';
-      if (!streamEnabled || !contentType.includes('text/event-stream') || !resp.body) {
-        const data = await resp.json();
-        fullReply =
-          data?.choices?.[0]?.message?.content ||
-          data?.choices?.[0]?.text ||
-          data?.content ||
-          data?.output ||
-          data?.response ||
-          JSON.stringify(data, null, 2);
-        setEntries((prev) => prev.map((e) => (e.id === streamId ? { ...e, content: fullReply } : e)));
-      } else {
-        const reader = resp.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line) continue;
-            const dataStr = line.startsWith('data:') ? line.slice(5).trim() : line;
-            if (dataStr === '[DONE]') continue;
-            try {
-              const parsed = JSON.parse(dataStr);
-              const chunk =
-                parsed?.choices?.[0]?.delta?.content ??
-                parsed?.choices?.[0]?.message?.content ??
-                parsed?.delta ??
-                parsed?.content ??
-                parsed?.text ??
-                '';
-              if (typeof chunk === 'string' && chunk) {
-                fullReply += chunk;
-                setEntries((prev) => prev.map((e) => (e.id === streamId ? { ...e, content: fullReply } : e)));
-              }
-            } catch {
-              fullReply += dataStr;
-              setEntries((prev) => prev.map((e) => (e.id === streamId ? { ...e, content: fullReply } : e)));
-            }
-          }
-        }
-      }
 
       if (fullReply.trim()) {
         onAppendMessage(activeSessionId, 'assistant', fullReply);

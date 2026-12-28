@@ -14,6 +14,7 @@ import {
   runRegexTester,
   runUrlAnalyzer,
 } from '../utils/localTools';
+import { fetchServerJson } from '../utils/toolDispatcher';
 
 interface ToolkitViewProps {
   disabledTools: string[];
@@ -112,39 +113,39 @@ export function ToolkitView({ disabledTools, onToggleTool, onRecordToolRun }: To
           res = runJsonAnalyzer(val);
           break;
         case 'dns_lookup': {
-          const r = await fetch('/api/tools/dns', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ host: val }),
-          });
-          res = await r.json();
+          res = await fetchServerJson(
+            '/api/tools/dns',
+            { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ host: val }) },
+            'dns_lookup'
+          );
           break;
         }
         case 'whois_lookup': {
-          const r = await fetch('/api/tools/whois', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ domain: val }),
-          });
-          res = await r.json();
+          res = await fetchServerJson(
+            '/api/tools/whois',
+            { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ domain: val }) },
+            'whois_lookup'
+          );
           break;
         }
         case 'ssl_checker': {
-          const r = await fetch('/api/tools/ssl', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ host: val, port: Number(sec) || 443 }),
-          });
-          res = await r.json();
+          res = await fetchServerJson(
+            '/api/tools/ssl',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ host: val, port: Number(sec) || 443 }),
+            },
+            'ssl_checker'
+          );
           break;
         }
         case 'http_headers': {
-          const r = await fetch('/api/tools/headers', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: val }),
-          });
-          res = await r.json();
+          res = await fetchServerJson(
+            '/api/tools/headers',
+            { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: val }) },
+            'http_headers'
+          );
           break;
         }
         case 'port_checker': {
@@ -153,26 +154,27 @@ export function ToolkitView({ disabledTools, onToggleTool, onRecordToolRun }: To
             .map((p) => Number(p.trim()))
             .filter((n) => Number.isInteger(n) && n >= 1 && n <= 65535)
             .slice(0, 8);
-          const r = await fetch('/api/tools/port-check', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ host: val, ports }),
-          });
-          res = await r.json();
+          res = await fetchServerJson(
+            '/api/tools/port-check',
+            { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ host: val, ports }) },
+            'port_checker'
+          );
           break;
         }
         case 'network_diagnostics': {
-          const r = await fetch('/api/tools/net-diag', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ host: val || '1.1.1.1', port: Number(sec) || 443 }),
-          });
-          res = await r.json();
+          res = await fetchServerJson(
+            '/api/tools/net-diag',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ host: val || '1.1.1.1', port: Number(sec) || 443 }),
+            },
+            'network_diagnostics'
+          );
           break;
         }
         case 'system_info': {
-          const r = await fetch('/api/system/info');
-          res = await r.json();
+          res = await fetchServerJson('/api/system/info', undefined, 'system_info');
           break;
         }
         default:

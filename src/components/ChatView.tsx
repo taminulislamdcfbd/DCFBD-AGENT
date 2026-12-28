@@ -374,8 +374,8 @@ export function ChatView({
               ) : (
                 <div className="w-full max-w-[96%] space-y-2.5">
                   <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400">
-                    <img src={APP_ICON_URL} alt="NEXUS AI" className="w-5 h-5 rounded-md object-cover" />
-                    <span className="font-semibold text-slate-200">NEXUS AI</span>
+                    <img src={APP_ICON_URL} alt="NEXUS AI" className="w-5 h-5 rounded-md object-cover shrink-0" />
+                    <span className="font-semibold text-slate-200 whitespace-nowrap shrink-0">NEXUS AI</span>
                     {msg.modelLabel && (
                       <>
                         <span aria-hidden="true">·</span>

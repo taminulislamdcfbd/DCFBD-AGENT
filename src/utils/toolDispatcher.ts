@@ -36,6 +36,81 @@ export function formatApiErrorWithFix(status: number, rawMessage: string): strin
   return `${msg}\n\nFix commands:\n  /api test\n  /diagnostics`;
 }
 
+export function isCapacitorNative(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } };
+  return (
+    Boolean(w.Capacitor?.isNativePlatform?.()) ||
+    window.location.protocol === 'capacitor:' ||
+    window.location.protocol === 'file:'
+  );
+}
+
+function looksLikeHtml(contentType: string, bodyText: string): boolean {
+  const ct = contentType.toLowerCase();
+  const sample = bodyText.trimStart().slice(0, 64).toLowerCase();
+  return ct.includes('text/html') || sample.startsWith('<!doctype') || sample.startsWith('<html');
+}
+
+function extractChatText(data: Record<string, unknown>): string {
+  const choices = data?.choices as Array<Record<string, unknown>> | undefined;
+  const msg = choices?.[0]?.message as Record<string, unknown> | undefined;
+  const candidates = [msg?.content, choices?.[0]?.text, data?.content, data?.output, data?.response];
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.length > 0) return c;
+  }
+  return JSON.stringify(data, null, 2);
+}
+
+function parseSseBufferToText(raw: string): string {
+  let out = '';
+  for (const rawLine of raw.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const dataStr = line.startsWith('data:') ? line.slice(5).trim() : line;
+    if (!dataStr || dataStr === '[DONE]') continue;
+    try {
+      const parsed = JSON.parse(dataStr);
+      const chunk =
+        parsed?.choices?.[0]?.delta?.content ??
+        parsed?.choices?.[0]?.message?.content ??
+        parsed?.delta ??
+        parsed?.content ??
+        parsed?.text ??
+        '';
+      if (typeof chunk === 'string' && chunk) out += chunk;
+    } catch {
+      // ignore non-JSON SSE comments/heartbeats
+    }
+  }
+  return out;
+}
+
+export async function fetchServerJson(
+  url: string,
+  init: RequestInit | undefined,
+  toolLabel: string
+): Promise<Record<string, unknown>> {
+  if (isCapacitorNative()) {
+    throw new Error(
+      `"${toolLabel}" requires the web backend server and is unavailable in offline APK mode. Run it via the hosted web app or Termux Python CLI (\`python3 nexus.py --tool ${toolLabel}\`).`
+    );
+  }
+  const resp = await fetch(url, init);
+  const ct = resp.headers.get('content-type') || '';
+  const text = await resp.text();
+  if (looksLikeHtml(ct, text) || resp.status === 404 || resp.status === 405) {
+    throw new Error(
+      `"${toolLabel}" server endpoint is unavailable on this host. Run it via the hosted web app or Termux Python CLI (\`python3 nexus.py --tool ${toolLabel}\`).`
+    );
+  }
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    throw new Error(text.slice(0, 220) || `HTTP ${resp.status} returned invalid JSON.`);
+  }
+}
+
 export async function runUnifiedTool(
   toolName: string,
   args: Record<string, unknown>
@@ -87,26 +162,24 @@ export async function runUnifiedTool(
           port_checker: '/api/tools/port-check',
           network_diagnostics: '/api/tools/net-diag',
         };
-        const resp = await fetch(endpointMap[toolName], {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(args),
-        });
-        if (!resp.ok && resp.status === 404) {
-          throw new Error('Server lookup endpoint unavailable in offline APK mode. Run in web host or Termux Python CLI (`python3 nexus.py --tool ' + toolName + '`).');
-        }
-        result = await resp.json();
+        result = await fetchServerJson(
+          endpointMap[toolName],
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(args),
+          },
+          toolName
+        );
         break;
       }
       case 'system_info': {
         try {
-          const resp = await fetch('/api/system/info');
-          if (!resp.ok) throw new Error('fallback');
-          result = await resp.json();
+          result = await fetchServerJson('/api/system/info', undefined, 'system_info');
         } catch {
           result = {
             ok: true,
-            mode: 'standalone-client',
+            mode: isCapacitorNative() ? 'android-apk' : 'standalone-client',
             user_agent: navigator.userAgent.slice(0, 120),
             online: navigator.onLine,
             platform: navigator.platform || 'mobile',
@@ -216,8 +289,138 @@ export function detectToolIntent(text: string): { tool: string; args: Record<str
   return null;
 }
 
+async function callInferwayDirect(
+  apiKey: string,
+  payload: Record<string, unknown>,
+  wantsStream: boolean
+): Promise<Response> {
+  const key = apiKey.trim();
+  return fetch(INFERWAY_API_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: wantsStream ? 'text/event-stream, application/json' : 'application/json',
+      Authorization: `Bearer ${key}`,
+      'X-API-Key': key,
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
+async function callInferwayWithFallback(
+  apiKey: string,
+  payload: Record<string, unknown>,
+  proxyPath: string,
+  wantsStream: boolean
+): Promise<Response> {
+  const key = apiKey.trim();
+  // Inside Capacitor Android APK, local origin (https://localhost) has no Express proxy — call Inferway directly.
+  if (isCapacitorNative()) {
+    return callInferwayDirect(key, payload, wantsStream);
+  }
+
+  try {
+    const resp = await fetch(proxyPath, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Inferway-Api-Key': key,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const ct = resp.headers.get('content-type') || '';
+    if (resp.status === 404 || resp.status === 405 || ct.toLowerCase().includes('text/html')) {
+      return callInferwayDirect(key, payload, wantsStream);
+    }
+
+    // Double-check cloned body only if status looks like static SPA 200 index.html
+    if (resp.ok && !ct.toLowerCase().includes('json') && !ct.toLowerCase().includes('event-stream')) {
+      const peek = await resp.clone().text();
+      if (looksLikeHtml(ct, peek)) {
+        return callInferwayDirect(key, payload, wantsStream);
+      }
+    }
+    return resp;
+  } catch {
+    return callInferwayDirect(key, payload, wantsStream);
+  }
+}
+
+export async function testInferwayConnection(
+  apiKey: string,
+  model: string
+): Promise<{ ok: boolean; status: number; message?: string; error?: string }> {
+  const key = apiKey.trim();
+  if (!key) {
+    return { ok: false, status: 400, error: 'Provide your Inferway API key first.' };
+  }
+
+  const testPayload = {
+    model,
+    messages: [{ role: 'user', content: 'Reply OK.' }],
+    max_tokens: 16,
+    stream: false,
+    tools: DEFAULT_REMOTE_TOOLS,
+  };
+
+  let resp: Response;
+  if (isCapacitorNative()) {
+    resp = await callInferwayDirect(key, testPayload, false);
+  } else {
+    try {
+      const proxyResp = await fetch('/api/inferway/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Inferway-Api-Key': key },
+        body: JSON.stringify({ model }),
+      });
+      const ct = proxyResp.headers.get('content-type') || '';
+      if (proxyResp.status === 404 || proxyResp.status === 405 || ct.toLowerCase().includes('text/html')) {
+        resp = await callInferwayDirect(key, testPayload, false);
+      } else {
+        resp = proxyResp;
+      }
+    } catch {
+      resp = await callInferwayDirect(key, testPayload, false);
+    }
+  }
+
+  const ct = resp.headers.get('content-type') || '';
+  const bodyText = await resp.text();
+  if (looksLikeHtml(ct, bodyText)) {
+    return {
+      ok: false,
+      status: resp.status,
+      error: 'Received HTML page instead of API JSON. Check your network or API endpoint configuration.',
+    };
+  }
+
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = JSON.parse(bodyText) as Record<string, unknown>;
+  } catch {
+    // non-JSON plain text response
+  }
+
+  if (!resp.ok || parsed.ok === false) {
+    const errObj = parsed.error as Record<string, unknown> | string | undefined;
+    const msg =
+      (typeof errObj === 'object' ? String(errObj?.message || '') : errObj) ||
+      String(parsed.message || '') ||
+      bodyText.slice(0, 260) ||
+      `HTTP ${resp.status}`;
+    return { ok: false, status: resp.status, error: msg };
+  }
+
+  return {
+    ok: true,
+    status: resp.status,
+    message: typeof parsed.message === 'string' ? parsed.message : `Connected (${resp.status}) to ${model}`,
+  };
+}
+
 /**
- * Call Inferway AI via backend proxy first, falling back to direct HTTPS when running inside standalone APK.
+ * Call Inferway AI via backend proxy first, falling back to direct HTTPS when running inside standalone APK or static hosts.
  */
 export async function streamInferwayChat(options: {
   apiKey: string;
@@ -227,63 +430,58 @@ export async function streamInferwayChat(options: {
   stream: boolean;
   onDelta: (textSoFar: string) => void;
 }): Promise<string> {
+  // CapacitorHttp buffers native HTTP responses, so non-stream JSON is cleaner and more reliable inside the APK.
+  const useStream = options.stream && !isCapacitorNative();
   const payload = {
     model: options.model,
     messages: options.messages,
     max_tokens: options.maxTokens,
-    stream: options.stream,
+    stream: useStream,
     tools: DEFAULT_REMOTE_TOOLS,
   };
 
   let resp: Response;
   try {
-    resp = await fetch('/api/inferway/chat', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Inferway-Api-Key': options.apiKey.trim(),
-      },
-      body: JSON.stringify(payload),
-    });
-    // In static APK/Capacitor build, /api/inferway/chat returns 404 from local asset server
-    if (resp.status === 404 && !window.location.hostname.includes('run.app') && window.location.hostname !== 'localhost') {
-      throw new Error('use_direct');
-    }
-  } catch {
-    resp = await fetch(INFERWAY_API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: options.stream ? 'text/event-stream, application/json' : 'application/json',
-        Authorization: `Bearer ${options.apiKey.trim()}`,
-        'X-API-Key': options.apiKey.trim(),
-      },
-      body: JSON.stringify(payload),
-    });
+    resp = await callInferwayWithFallback(options.apiKey, payload, '/api/inferway/chat', useStream);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Network error';
+    throw new Error(`Could not reach Inferway AI (${msg}). Check internet connection and try again.\n\nFix commands:\n  /api test`);
   }
 
   if (!resp.ok) {
     const errText = await resp.text();
-    let msg = errText;
+    let msg = looksLikeHtml(resp.headers.get('content-type') || '', errText)
+      ? `Endpoint returned an HTML page (HTTP ${resp.status}) instead of JSON.`
+      : errText;
     try {
       const parsed = JSON.parse(errText);
-      msg = parsed?.error?.message || parsed?.error || parsed?.message || errText;
+      msg = parsed?.error?.message || parsed?.error || parsed?.message || msg;
     } catch {
-      // keep raw text
+      // keep safe text
     }
     throw new Error(formatApiErrorWithFix(resp.status, String(msg)));
   }
 
   const contentType = resp.headers.get('content-type') || '';
-  if (!options.stream || !contentType.includes('text/event-stream') || !resp.body) {
-    const data = await resp.json();
-    const text =
-      data?.choices?.[0]?.message?.content ||
-      data?.choices?.[0]?.text ||
-      data?.content ||
-      data?.output ||
-      data?.response ||
-      JSON.stringify(data, null, 2);
+  if (!useStream || !contentType.includes('text/event-stream') || !resp.body) {
+    const rawText = await resp.text();
+    if (looksLikeHtml(contentType, rawText)) {
+      throw new Error(
+        formatApiErrorWithFix(
+          502,
+          'Received an HTML page instead of JSON from the API endpoint. Ensure internet access is active and retry.'
+        )
+      );
+    }
+
+    let text = '';
+    try {
+      const data = JSON.parse(rawText) as Record<string, unknown>;
+      text = extractChatText(data);
+    } catch {
+      const sseText = parseSseBufferToText(rawText);
+      text = sseText || rawText.trim();
+    }
     options.onDelta(text);
     return text;
   }
@@ -317,8 +515,10 @@ export async function streamInferwayChat(options: {
           options.onDelta(full);
         }
       } catch {
-        full += dataStr;
-        options.onDelta(full);
+        if (!looksLikeHtml('', dataStr)) {
+          full += dataStr;
+          options.onDelta(full);
+        }
       }
     }
   }
